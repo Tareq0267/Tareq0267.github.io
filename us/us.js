@@ -29,6 +29,17 @@
     set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
   };
 
+  // Light copies made by us/tools/photos.py small (the same name rule lives there).
+  // A photo that has no copy yet simply shows the full one.
+  const smallOf = src => 'small/' + src.replace(/^(\.\.\/|photos\/)/, '').replace(/\.\w+$/, '').replace(/\//g, '_') + '.webp';
+  function showPhoto(img, src, onMissing) {
+    img.onerror = () => {
+      img.onerror = onMissing || null;
+      img.src = src;
+    };
+    img.src = smallOf(src);
+  }
+
   // For the soft gate: run usHash('answer') in the console and paste the number into data.js
   window.usHash = s => {
     let h = 5381;
@@ -263,8 +274,8 @@
     const f = el('span', 'mini-pol');
     f.style.setProperty('--tilt', ((i % 2 ? 1 : -1) * (2 + (i * 7) % 4)) + 'deg');
     const img = new Image();
-    img.src = src; img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
-    img.onerror = () => f.remove();
+    img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+    showPhoto(img, src, () => f.remove());
     f.append(img);
     return f;
   }
@@ -428,8 +439,7 @@
       img.loading = opts.eager ? 'eager' : 'lazy';
       img.decoding = 'async';
       img.draggable = false;
-      img.onerror = () => { img.remove(); imgBox.classList.add('missing'); };
-      img.src = photo.src;
+      showPhoto(img, photo.src, () => { img.remove(); imgBox.classList.add('missing'); });
       imgBox.append(img);
       front.append(imgBox, el('span', 'pol-cap', photo.caption || ''));
       const back = el('span', 'pol-back');
