@@ -115,6 +115,8 @@
         if (Math.abs(o.x) + Math.abs(o.y) + Math.abs(o.vx) + Math.abs(o.vy) < .02) o.x = o.y = o.vx = o.vy = 0;
       }
     }
+    // full frame rate while a moon is held or springing back
+    if (st.el.__dither) st.el.__dither.busy = !!held || ['A', 'B'].some(id => G.off[id].x || G.off[id].y);
     const A = [base.A[0] + G.off.A.x, base.A[1] + G.off.A.y];
     const B = [base.B[0] + G.off.B.x, base.B[1] + G.off.B.y];
     // where they balance: the heart sits here
@@ -546,6 +548,8 @@
   const chapterEl = $('[data-reel-chapter]'), countEl = $('[data-reel-count]'), progEl = $('[data-reel-progress]');
   const crank = $('#crank'), crankHandle = $('.crank-handle', crank);
   let reelX = 0, reelProgress = 0, reelVelocity = 0, lastReelX = null, centres = [];
+  // measured once per layout, so moving the reel never has to ask the browser for sizes
+  let reelMax = 0, spans = new Map(), reelNear = false, reelDirty = true;
   let pinST = null;
 
   const SVG = 'http://www.w3.org/2000/svg';
@@ -582,35 +586,53 @@
 
   function measure() {
     drawLine();
-    centres = items.map(it => it.el.offsetLeft + it.el.offsetWidth / 2);
+    reelMax = Math.max(0, track.scrollWidth - window.innerWidth);
+    spans = new Map();
+    centres = items.map((it, i) => {
+      it.w = it.el.offsetWidth;
+      const span = spans.get(it.chapter);
+      if (span) span[1] = i; else spans.set(it.chapter, [i, i]);
+      return it.el.offsetLeft + it.w / 2;
+    });
+    reelDirty = true;
   }
+  items.forEach(it => { it.pol = it.el.classList.contains('polaroid'); it.img = $('img', it.el); });
+  const put = (e, text) => { if (e.textContent !== text) e.textContent = text; };
 
   function updateReel() {
-    const mid = window.innerWidth / 2;
+    const mid = window.innerWidth / 2, reach = window.innerWidth * 1.5 + 400;
     let best = 0, bestD = Infinity;
     items.forEach((it, i) => {
       const d = Math.abs(centres[i] + reelX - mid);
-      if (it.el.classList.contains('polaroid')) it.el.classList.toggle('near', d < it.el.offsetWidth * .9);
+      const far = d > reach, near = it.pol && d < it.w * .9;
+      if (far !== it.far) it.el.classList.toggle('far', it.far = far);
+      if (near !== it.near) it.el.classList.toggle('near', it.near = near);
+      // photos about to slide in start loading before they are on screen
+      if (reelNear && !far && it.img) { it.img.loading = 'eager'; it.img = null; }
       if (d < bestD) { bestD = d; best = i; }
     });
     const ci = items[best].chapter;
     // the note types itself across its chapter
-    const span = items.map((it, i) => it.chapter === ci ? i : -1).filter(i => i >= 0);
-    const a = centres[span[0]], b = centres[span[span.length - 1]];
+    const span = spans.get(ci);
+    const a = centres[span[0]], b = centres[span[1]];
     const pos = mid - reelX;
     const k = b > a ? clamp((pos - a) / (b - a) * 1.25 + .1, 0, 1) : 1;
     const note = chapterNote(ci);
     const text = note.slice(0, Math.ceil(note.length * k));
-    if (typeEl.textContent !== text) typeEl.textContent = text;
-    chapterEl.textContent = chapterTitle(ci);
+    put(typeEl, text);
+    put(chapterEl, chapterTitle(ci));
     const n = items[best].n;
-    countEl.textContent = n ? `Photo ${n} / ${hung}` : `${allPhotos.length} photos so far`;
-    progEl.textContent = Math.round(reelProgress * 100);
+    put(countEl, n ? `Photo ${n} / ${hung}` : `${allPhotos.length} photos so far`);
+    put(progEl, String(Math.round(reelProgress * 100)));
     crankHandle.style.transform = `rotate(${reelProgress * 360 * Math.max(2, items.length / 5)}deg)`;
     crank.setAttribute('aria-valuenow', String(Math.round(reelProgress * 100)));
   }
 
   function setupReel() {
+    new IntersectionObserver(es => {
+      reelNear = es[es.length - 1].isIntersecting;
+      if (reelNear) updateReel();
+    }, { rootMargin: '100% 0px' }).observe(reel);
     measure();
     const pinned = hasGsap() && !reduceMotion;
     if (!pinned) {
@@ -640,13 +662,15 @@
     });
     gsap.ticker.add(() => {
       reelX = gsap.getProperty(track, 'x') || 0;
-      const d = dist();
-      reelProgress = d ? clamp(-reelX / d, 0, 1) : 0;
+      reelProgress = reelMax ? clamp(-reelX / reelMax, 0, 1) : 0;
       if (lastReelX !== null) reelVelocity = reelVelocity * .8 + Math.abs(reelX - lastReelX) * .2;
+      if (lastReelX !== reelX) reelDirty = true;
       lastReelX = reelX;
-      updateReel();
+      // nothing to redraw while the reel is still or far off screen
+      if (reelDirty && reelNear) { reelDirty = false; updateReel(); }
       sound.drive(reelVelocity);
     });
+    updateReel();
     ScrollTrigger.refresh();
 
     /* ---- the crank turns the page scroll inside the pinned range ---- */
@@ -699,19 +723,25 @@
   const sound = (() => {
     const btn = $('#soundBtn'), vinylBtn = $('#vinylBtn'), hint = $('[data-player-hint]');
     const tracks = D.songs || [];
-    const song = new Audio(), crackle = new Audio(D.crackle), box = new Audio();
+    const song = new Audio(), crackle = new Audio(), box = new Audio();
     crackle.loop = box.loop = true;
-    song.preload = 'auto';
+    // these files are 7 to 10 MB each: none of them downloads in full until it is played
+    // (the music box song is fetched just below)
+    song.preload = 'metadata';
+    crackle.preload = box.preload = 'none';
+    crackle.src = D.crackle;
     const boxTrack = tracks.find(t => t.reel && t.src) || tracks.find(t => t.src);
     if (boxTrack) box.src = boxTrack.src;
     let enabled = false, steady = false, vol = 0, bvol = 0, unlocked = false, cur = -1, hushed = false, boxOk = !!boxTrack;
     box.addEventListener('error', () => { boxOk = false; });
     // Download the music box song in full while the loading screen is up, so the crank
     // plays the moment it turns. Phones (iPhones especially) won't preload audio before a
-    // tap, so it is fetched as a file and handed to the player. The loading screen waits
-    // for it (see window.preloadGate in ../js/style-editorial.js) and its counter follows
-    // the download. Opened straight from disk, fetch isn't allowed, so it just plays as is.
-    window.preloadGate = (async () => {
+    // tap, so it is fetched as a file and handed to the player. The loading screen gives it
+    // GATE_MS (see window.preloadGate in ../js/style-editorial.js), its counter following the
+    // download; on a slower connection the page opens and the rest arrives behind it. Opened straight from disk, fetch isn't allowed, so it just plays as is.
+    const GATE_MS = 2500;
+    let gateOpen = false;
+    const boxReady = (async () => {
       if (!boxTrack || location.protocol === 'file:') return;
       try {
         const res = await fetch(boxTrack.src);
@@ -725,12 +755,14 @@
           if (done) break;
           parts.push(value);
           got += value.length;
-          if (total) window.preloadProgress = Math.min(1, got / total);
+          if (total && !gateOpen) window.preloadProgress = Math.min(1, got / total);
         }
-        box.src = URL.createObjectURL(new Blob(parts, { type: 'audio/mpeg' }));
+        // already turning the crank? then it is streaming, and swapping would lose its place
+        if (box.paused && !box.currentTime) box.src = URL.createObjectURL(new Blob(parts, { type: 'audio/mpeg' }));
       } catch (e) { /* the player keeps the normal file and streams it instead */ }
-      window.preloadProgress = 1;
     })();
+    window.preloadGate = Promise.race([boxReady, new Promise(r => setTimeout(r, GATE_MS))])
+      .then(() => { gateOpen = true; window.preloadProgress = 1; });
     const playable = i => !!(tracks[i] && tracks[i].src && !tracks[i].missing);
 
     /* ---- the tracklist ---- */
@@ -892,6 +924,9 @@
     lettersBox.append(li);
   });
 
+  // the dithered scenes rest while a letter or an album covers them
+  const restScenes = on => { if (window.Dither) Dither.paused = on; };
+
   function openLetter(L, opener) {
     lastOpener = opener;
     $('[data-paper-date]', paper).textContent = L.date || '';
@@ -906,6 +941,7 @@
     paper.scrollTop = 0;
 
     mosaic.hidden = false;
+    restScenes(true);
     document.documentElement.classList.add('mosaic-open');
     if (window.__lenis) window.__lenis.stop();
     scatter(L.photos || allPhotos);
@@ -916,6 +952,7 @@
   function closeLetter() {
     if (mosaic.hidden) return;
     mosaic.hidden = true;
+    restScenes(false);
     mosaicPhotos.replaceChildren();
     document.documentElement.classList.remove('mosaic-open');
     if (window.__lenis) window.__lenis.start();
@@ -1429,6 +1466,7 @@
     scattered.forEach(x => x.cancel());
     scattered = [];
     album.hidden = false;
+    restScenes(true);
     document.documentElement.classList.add('album-open');
     $('main').inert = true;
     if (window.__lenis) window.__lenis.stop();
@@ -1450,6 +1488,7 @@
       $$('[data-album]', shelfStage).forEach(g => { g.style.opacity = ''; });
       album.hidden = true;
       album.classList.remove('shutting');
+      restScenes(false);
       book.replaceChildren();
       leaves = [];
       document.documentElement.classList.remove('album-open');
@@ -1851,6 +1890,9 @@
   /* =========================================================
      START (behind the soft gate when one is set)
   ========================================================= */
+  const stage = new IntersectionObserver(es => es.forEach(e => e.target.classList.toggle('offstage', !e.isIntersecting)), { rootMargin: '10% 0px' });
+  ['#film', '#reel', '#home'].map(s => $(s)).filter(Boolean).forEach(s => stage.observe(s));
+
   function start() {
     if (window.initStyle) window.initStyle();
     // the reel's pin is measured against the finished layout

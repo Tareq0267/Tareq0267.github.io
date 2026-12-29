@@ -22,6 +22,15 @@
 .cursor-trail, .indicator{ color: var(--negative); }
 .skill-spot, .theme-wipe{ background: var(--negative); }
 
+/* The paper grain without a blend mode, which made the browser re-blend the whole screen on
+   every frame. Black at a lower alpha gives the same result as multiplying the grey grain. */
+body::after{
+  mix-blend-mode: normal; will-change: transform;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .31 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+/* sections off screen hold their looping animations (us.js adds the class) */
+.offstage *, .offstage *::before, .offstage *::after{ animation-play-state: paused !important; }
+
 .hand{ font-family: var(--font-hand); font-weight: 500; text-transform: none; letter-spacing: 0; }
 .amp{ font-style: italic; text-transform: none; letter-spacing: -.02em; padding-inline: .02em; }
 
@@ -263,6 +272,7 @@
 }
 .reel .polaroid{ scale: .9; opacity: .55; }
 .reel .polaroid.near{ scale: 1; opacity: 1; }
+.reel .far > *{ visibility: hidden; }   /* well off the sides: nothing to paint */
 .pol-inner{
   position: relative; display: block;
   transform-style: preserve-3d;
@@ -674,6 +684,7 @@ html.moon-dragging .cursor-ring{ transform: scale(.7); }
 .water path{ stroke: #6fa8c2; stroke-width: 1.6; stroke-dasharray: 4 7; animation: dh-flow .45s linear infinite; }
 .water .mist{ fill: #fff; stroke: none; opacity: .35; transform-box: fill-box; transform-origin: center; animation: dh-mist 3s ease-in-out infinite; }
 .room.on .water{ opacity: 1; }
+.room:not(.on) .water *{ animation: none; }
 @keyframes dh-flow{ to{ stroke-dashoffset: -11; } }
 @keyframes dh-mist{ 0%, 100%{ scale: .8; opacity: .2; } 50%{ scale: 1.2; opacity: .45; } }
 
