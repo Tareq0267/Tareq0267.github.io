@@ -320,6 +320,38 @@
   const ordinal = ['', 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth'];
   const memos = D.dates || [];
 
+  /* One album per date. Chapters that share an `album` name in data.js are one date
+     spread over several days: one album, its spine fading through each day's colour. */
+  const photoCount = n => `${n} photo${n === 1 ? '' : 's'}`;
+  const albums = [], albumOf = [];
+  // the theme colour, washed a little so black turns charcoal and red turns wine
+  const cloth = hex => '#' + [138, 100, 100].map((to, k) => {
+    const v = parseInt(hex.slice(1 + k * 2, 3 + k * 2), 16);
+    return Math.round(v + (to - v) * .26).toString(16).padStart(2, '0');
+  }).join('');
+  D.chapters.forEach((ch, ci) => {
+    const memo = ch.date && memos.find(m => m.date === ch.date);
+    const day = {
+      ch, title: ch.title.split(' · ')[0], when: ch.date ? fmtLong(dayOf(ch.date)) : '',
+      place: memo && memo.place || '', color: ch.color || memo && memo.theme && memo.theme.color || '#e7b3ad',
+    };
+    const last = albums[albums.length - 1];
+    if (ch.album && last && last.name === ch.album) last.days.push(day);
+    else albums.push({ i: albums.length, name: ch.album, title: ch.album || day.title, note: ch.albumNote || ch.note, days: [day] });
+    albumOf[ci] = albums.length - 1;
+  });
+  albums.forEach(a => {
+    const first = a.days[0], end = a.days[a.days.length - 1];
+    a.photos = a.days.flatMap(d => d.ch.photos);
+    a.cover = a.photos.find(p => p.favourite) || a.photos[0];
+    a.colors = a.days.map(d => cloth(d.color));
+    a.when = first.when;
+    if (end !== first) {
+      const from = dayOf(first.ch.date), to = dayOf(end.ch.date);
+      a.when = `${from.getMonth() === to.getMonth() ? from.getDate() : fmtLong(from)}–${fmtLong(to)}`;
+    }
+  });
+
   function memoStatus(m) {
     const n = daysUntil(m.date);
     if (n > 1) return { up: true, text: `In ${n} days` };
@@ -387,6 +419,13 @@
       const strip = el('div', 'memo-photos');
       m.photos.forEach((src, j) => strip.append(miniPhoto(src, i + j)));
       card.append(strip);
+    }
+    const ci = D.chapters.findIndex(ch => ch.date === m.date);
+    if (ci >= 0) {
+      const b = el('button', 'p6 memo-album', `Open the album · ${photoCount(D.chapters[ci].photos.length)} →`);
+      b.type = 'button';
+      b.addEventListener('click', () => openAlbum(albumOf[ci], b, m.date));
+      card.append(b);
     }
     memoBox.append(card);
   });
@@ -465,19 +504,35 @@
   ========================================================= */
   const track = $('[data-reel-track]');
   const items = [];   // { el, chapter, photo }
-  const allPhotos = [];
+  const allPhotos = D.chapters.flatMap(ch => ch.photos);
+  // The reel hangs a chapter's `reel: true` photos and tucks the rest into the date's
+  // album. A chapter with none marked hangs them all.
+  const inReel = ch => { const marked = ch.photos.filter(p => p.reel); return marked.length ? marked : ch.photos; };
+  let hung = 0;
   D.chapters.forEach((ch, ci) => {
     const card = el('div', 'chapter-card');
     card.append(clothespin(rng(ci + 77)));
-    card.append(el('span', 'p6 muted', `Chapter ${pad(ci + 1)}`), el('h4', 'h4', ch.title), el('span', 'p6 muted', `${ch.photos.length} photos`));
+    card.append(el('span', 'p6 muted', `Chapter ${pad(ci + 1)}`), el('h4', 'h4', ch.title), el('span', 'p6 muted', photoCount(ch.photos.length)));
     track.append(card);
     items.push({ el: card, chapter: ci });
-    ch.photos.forEach(p => {
-      const pol = polaroid(p, allPhotos.length, { eager: allPhotos.length < 4, pin: true, tilt: 4, drop: 9 });
+    inReel(ch).forEach(p => {
+      const pol = polaroid(p, hung, { pin: true, tilt: 4, drop: 9 });
       track.append(pol);
-      items.push({ el: pol, chapter: ci, photo: true, n: allPhotos.length + 1 });
-      allPhotos.push(p);
+      items.push({ el: pol, chapter: ci, photo: true, n: ++hung });
     });
+    // the album hangs after the date's last day
+    const a = albums[albumOf[ci]];
+    if (a.days[a.days.length - 1].ch !== ch) return;
+    const more = a.photos.length - a.days.reduce((n, d) => n + inReel(d.ch).length, 0);
+    if (!more) return;
+    const btn = el('button', 'album-card'), art = el('span', 'hl album-card-art');
+    btn.type = 'button';
+    btn.dataset.cursor = 'Open';
+    art.dataset.albumArt = a.i;
+    btn.append(clothespin(rng(ci + 177)), art, el('span', 'hand album-card-more', `+${more} more from ${a.days.length > 1 ? 'these days' : 'this day'}`), el('span', 'p6 album-card-open', 'Open the album'));
+    btn.addEventListener('click', () => openAlbum(a.i, btn));
+    track.append(btn);
+    items.push({ el: btn, chapter: ci });
   });
   for (let i = 0; i < (D.yetToBeMade || 0); i++) {
     const pol = polaroid(null, 1000 + i, { pin: true, tilt: 4, drop: 9 });
@@ -549,7 +604,7 @@
     if (typeEl.textContent !== text) typeEl.textContent = text;
     chapterEl.textContent = chapterTitle(ci);
     const n = items[best].n;
-    countEl.textContent = n ? `Photo ${n} / ${allPhotos.length}` : `${allPhotos.length} photos so far`;
+    countEl.textContent = n ? `Photo ${n} / ${hung}` : `${allPhotos.length} photos so far`;
     progEl.textContent = Math.round(reelProgress * 100);
     crankHandle.style.transform = `rotate(${reelProgress * 360 * Math.max(2, items.length / 5)}deg)`;
     crank.setAttribute('aria-valuenow', String(Math.round(reelProgress * 100)));
@@ -907,6 +962,393 @@
       if (hasGsap() && !reduceMotion) gsap.from(pol, { scale: .4, opacity: 0, duration: .5, delay: .15 + i * .035, ease: 'back.out(1.4)' });
     }
   }
+
+  /* =========================================================
+     ALBUMS: the bookcase and the little open albums in the reel are Hairline
+     drawings (us/hairline/, bundled into us/hairline.js), painted here in each
+     date's colours. Opening one shows all its photos in a book whose pages turn.
+  ========================================================= */
+  // starts one of the line drawings inside `stage`; onRead hears what is under the pointer
+  function drawing(name, stage, onRead, extra) {
+    const f = window.HAIRLINE && window.HAIRLINE[name];
+    if (!f) return null;
+    HL.inject(document);
+    stage.setAttribute('data-hairline', name);
+    const svg = HL.mk('svg', { viewBox: '0 0 400 320', 'aria-hidden': 'true' }, stage);
+    const read = { set textContent(v) { if (onRead) onRead(v); } };
+    return f.mount({ stage, svg, read, ...extra }, f.range[1]);
+  }
+
+  const rgb = hex => [1, 3, 5].map(k => parseInt(hex.slice(k, k + 2), 16));
+  const average = colors => [0, 1, 2].map(k => colors.reduce((s, c) => s + rgb(c)[k], 0) / colors.length);
+  const isDark = ([r, g, b]) => r * .299 + g * .587 + b * .114 < 145;
+  const INK = [59, 30, 38], PAPER = [255, 250, 246];
+  const blend = (a, b, k) => `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * k)).join(' ')})`;
+
+  // Paints a spine: one colour, or a gradient when the date had several.
+  // The lines are mixed from the same colour so they stay readable on black and on cream.
+  let paints = 0;
+  function tint(part, colors, svg) {
+    let fill = colors[0];
+    if (colors.length > 1) {
+      const id = 'album-paint-' + (++paints);
+      const g = HL.mk('linearGradient', { id, x1: 0, y1: 0, x2: 0, y2: 1 }, HL.mk('defs', {}, svg));
+      colors.forEach((c, i) => HL.mk('stop', { offset: .1 + .8 * i / (colors.length - 1), 'stop-color': c }, g));
+      fill = `url(#${id})`;
+    }
+    const mean = average(colors), dark = isDark(mean), to = dark ? PAPER : INK;
+    const set = (k, v) => part.style.setProperty(k, v);
+    set('--hl-plate', fill);
+    set('--hl-edge', blend(mean, to, dark ? .42 : .62));
+    set('--hl-mid', blend(mean, to, dark ? .34 : .5));
+    set('--hl-lo', blend(mean, to, .24));
+    set('--hl-hi', dark ? 'var(--paper)' : 'var(--ink)');
+  }
+
+  $$('[data-album-art]').forEach(s => {
+    if (!drawing('album', s)) return;
+    const svg = $('svg', s);
+    $$('.spine', svg).forEach(c => tint(c, albums[+s.dataset.albumArt].colors, svg));
+  });
+
+  /* ---- the shelf ---- */
+  let chosen = albums.length - 1;
+  const shelfBtn = $('[data-shelf]'), shelfStage = $('[data-shelf-art]');
+  const shelfDrawing = drawing('ledge', shelfStage, text => {
+    const m = /^album (\d+)$/.exec(text);
+    if (m) choose(+m[1] - 1);
+  }, { books: albums.map(a => ({ n: a.photos.length })) });
+  // cloth, gold (or wine, on light cloth) and the date's name written down the spine
+  $$('[data-album]', shelfStage).forEach(g => {
+    const a = albums[+g.dataset.album], title = $('.title', g);
+    tint($('.spine', g), a.colors, $('svg', shelfStage));
+    g.style.setProperty('--foil', isDark(average(a.colors)) ? '#f3dcae' : '#4a2530');
+    if (!title) return;
+    const room = +title.dataset.room;
+    const text = HL.mk('text', { x: room / 2, 'text-anchor': 'middle' }, title);
+    text.textContent = a.title;
+    const letter = size => { text.setAttribute('font-size', size.toFixed(2)); text.setAttribute('y', (size * .3).toFixed(2)); };
+    const biggest = Math.min(6.2, title.dataset.wide * .56);
+    letter(Math.min(biggest, room / (a.title.length * .5)));
+    // once the handwriting has loaded, measure it so every name fills its spine without touching the number
+    if (document.fonts && document.fonts.load) document.fonts.load('700 20px Caveat').then(() => {
+      const long = text.getComputedTextLength ? text.getComputedTextLength() : 0;
+      if (long) letter(Math.min(biggest, +text.getAttribute('font-size') * room * .96 / long));
+    }).catch(() => {});
+  });
+
+  // The peek inside: up to five photos of the date as strips, its best one the widest
+  const strips = $('[data-shelf-strips]');
+  function peek(a) {
+    const rest = a.photos.filter(p => p !== a.cover), liked = rest.filter(p => p.reel);
+    const from = liked.length >= 4 ? liked : rest, n = Math.min(4, from.length);
+    const picks = [a.cover, ...Array.from({ length: n }, (_, k) => from[Math.floor((k + .5) * from.length / n)])];
+    picks.sort((p, q) => a.photos.indexOf(p) - a.photos.indexOf(q));
+    strips.replaceChildren(...picks.map((p, k) => {
+      const s = el('span', 'strip' + (p === a.cover ? ' wide' : '')), img = new Image();
+      s.style.setProperty('--k', k);
+      img.alt = ''; img.decoding = 'async'; img.draggable = false;
+      showPhoto(img, p.src, () => s.remove());
+      s.append(img);
+      return s;
+    }));
+  }
+
+  const cssPaint = (colors, angle) => colors.length > 1 ? `linear-gradient(${angle}, ${colors.join(', ')})` : colors[0];
+
+  let shown = -1;
+  function choose(i) {
+    chosen = clamp(i, 0, albums.length - 1);
+    if (chosen === shown) return;
+    shown = chosen;
+    const a = albums[chosen];
+    peek(a);
+    strips.setAttribute('aria-label', `Open the album: ${a.title}`);
+    strips.parentElement.style.setProperty('--cover', cssPaint(a.colors, '90deg'));
+    if (shelfDrawing) shelfDrawing.pick(chosen);
+    $('[data-shelf-num]').textContent = `Album ${pad(chosen + 1)} of ${pad(albums.length)}`;
+    $('[data-shelf-title]').textContent = a.title;
+    $('[data-shelf-when]').textContent = [a.when, photoCount(a.photos.length)].filter(Boolean).join(' · ');
+    $('[data-shelf-note]').textContent = a.note;
+    $('[data-shelf-prev]').disabled = chosen === 0;
+    $('[data-shelf-next]').disabled = chosen === albums.length - 1;
+    shelfBtn.setAttribute('aria-label', `Open the album: ${a.title}`);
+  }
+  // a mouse sees the album slide out before it clicks; a finger's first tap picks, the next opens
+  let beforeTap = -1;
+  shelfBtn.parentElement.addEventListener('pointerdown', e => { beforeTap = e.pointerType === 'mouse' ? -1 : chosen; }, true);
+  shelfBtn.addEventListener('click', e => {
+    if (e.detail === 0 || beforeTap === -1 || beforeTap === chosen) openAlbum(chosen, shelfBtn);
+  });
+  shelfBtn.addEventListener('keydown', e => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    choose(chosen + step);
+  });
+  $('[data-shelf-prev]').addEventListener('click', () => choose(chosen - 1));
+  $('[data-shelf-next]').addEventListener('click', () => choose(chosen + 1));
+  strips.addEventListener('click', () => openAlbum(chosen, strips));
+  $('[data-shelf-open]').addEventListener('click', e => openAlbum(chosen, e.currentTarget));
+  choose(chosen);
+
+  /* ---- the open album ---- */
+  const album = $('#album'), book = $('[data-book]'), bookWindow = $('[data-book-window]'), zoom = $('[data-zoom]');
+  let current = null, leaves = [], leaf = 0, dayPages = {}, spread = true, albumOpener = null, zoomOpener = null;
+  const narrow = matchMedia('(max-width: 760px), (max-aspect-ratio: 1/1)');
+  const sizeOf = p => (window.US_SIZES && US_SIZES[p.src]) || [4, 3];
+
+  // One mounted photo, sized in hundredths of the page's width (a page is 100 by 133)
+  function mounted(p, width, maxH) {
+    const [w, h] = sizeOf(p), k = current.photos.indexOf(p);
+    const fig = el('button', 'mount');
+    fig.type = 'button';
+    fig.dataset.photo = k;
+    fig.dataset.cursor = 'Look';
+    fig.setAttribute('aria-label', `Look closer: ${p.caption || 'photo'}`);
+    fig.style.width = Math.min(width, maxH * w / h).toFixed(1) + 'cqw';
+    fig.style.setProperty('--turn', ((rng(k * 977 + 5)() * 2 - 1) * 2.4).toFixed(2) + 'deg');
+    const box = el('span', 'mount-photo');
+    box.style.aspectRatio = `${w} / ${h}`;
+    const img = new Image();
+    img.alt = p.caption || '';
+    img.decoding = 'async';
+    img.draggable = false;
+    img.dataset.src = p.src;   // loaded when its page is near (see showLeaf)
+    box.append(img);
+    fig.append(box, el('span', 'mount-cap', p.caption || ''));
+    return fig;
+  }
+
+  // Favourites and leftovers get a page of their own, the others go two to a page
+  function photoPages(photos) {
+    const pages = [], tall = p => { const [w, h] = sizeOf(p); return h > w; };
+    for (let i = 0; i < photos.length;) {
+      const a = photos[i], b = photos[i + 1], page = el('div', 'page page-photos');
+      if (a.favourite || !b || b.favourite) {
+        page.classList.add('one');
+        page.append(mounted(a, 78, 100));
+        i++;
+      } else {
+        const both = tall(a) && tall(b);
+        page.classList.add(both ? 'side' : 'two');
+        [a, b].forEach(p => page.append(both ? mounted(p, 40, 80) : mounted(p, 62, tall(p) ? 54 : 46)));
+        i += 2;
+      }
+      pages.push(page);
+    }
+    return pages;
+  }
+
+  function coverPage(a) {
+    const page = el('div', 'page page-cover'), win = el('span', 'cover-window'), label = el('span', 'cover-label');
+    const img = new Image();
+    img.alt = ''; img.draggable = false; img.dataset.src = a.cover.src;
+    win.append(img);
+    label.append(el('span', 'h4 cover-title', a.title), el('span', 'p6', a.when || `${D.names[0]} & ${D.names[1]}`));
+    const spine = el('span', 'cover-spine h5', a.i + 1);
+    spine.setAttribute('aria-hidden', 'true');
+    page.append(spine, win, label);
+    return page;
+  }
+
+  function wordsPage(small, words, title) {
+    const page = el('div', 'page page-words');
+    page.append(el('p', 'p6', small));
+    if (title) page.append(el('h3', 'h4', title));
+    page.append(el('p', 'hand', words));
+    return page;
+  }
+
+  function buildBook() {
+    const a = current, pages = [coverPage(a)];
+    dayPages = {};
+    const hello = wordsPage([a.when, a.days[0].place].filter(Boolean).join(' · '), a.note);
+    hello.append(el('p', 'hand hello-sign', `${D.names[0]} & ${D.names[1]}`));
+    pages.push(hello);
+    a.days.forEach(d => {
+      if (a.days.length > 1) {      // a date of several days: each day opens with its own page
+        const page = wordsPage(d.when, d.ch.note, d.title);
+        page.style.setProperty('--day', d.color);
+        page.classList.add('page-day');
+        dayPages[d.ch.date] = pages.length;
+        pages.push(page);
+      }
+      pages.push(...photoPages(d.ch.photos));
+    });
+    const end = el('div', 'page page-words');
+    end.append(el('p', 'hand', 'that’s all from this one ♡'));
+    const next = albums[a.i + 1];
+    const on = el('button', 'btn p6', next ? `Next: ${next.title} →` : 'Back to the shelf');
+    on.type = 'button';
+    on.addEventListener('click', () => next ? openAlbum(next.i) : closeAlbum());
+    end.append(on);
+    // two pages to a leaf: the back cover has to land on the back of the last one
+    if (spread && pages.length % 2) pages.push(el('div', 'page'));
+    pages.push(end);
+    if (spread) pages.push(el('div', 'page page-back'));
+
+    book.style.setProperty('--cover', cssPaint(a.colors, '180deg'));
+    book.style.setProperty('--on-cover', isDark(average(a.colors)) ? 'var(--paper)' : 'var(--ink)');
+    leaves = [];
+    for (let i = 0; i < pages.length; i += spread ? 2 : 1) {
+      const l = el('div', 'leaf'), front = el('div', 'face face-front'), back = el('div', 'face face-back');
+      front.append(pages[i]);
+      back.append(spread ? pages[i + 1] : el('div', 'page'));
+      l.append(front, back);
+      leaves.push(l);
+    }
+    book.classList.toggle('single', !spread);
+    book.replaceChildren(...leaves);
+  }
+
+  // on a wide screen every leaf can turn; on a phone the last page stays
+  const lastLeaf = () => spread ? leaves.length : leaves.length - 1;
+  const leafOfPage = n => clamp(spread ? Math.ceil(n / 2) : n, 0, lastLeaf());
+
+  // Puts every leaf where it belongs; `leaf` is how many have been turned
+  function showLeaf(moving) {
+    leaves.forEach((l, i) => {
+      l.style.transition = '';
+      l.style.removeProperty('--angle');
+      l.classList.toggle('turned', i < leaf);
+      l.style.zIndex = i === moving ? leaves.length + 2 : i < leaf ? i + 1 : leaves.length - i;
+      // hidden pages can't be reached with the keyboard
+      const [front, back] = l.children;
+      front.inert = i !== leaf;
+      back.inert = !spread || i !== leaf - 1;
+      if (Math.abs(i - leaf) <= 2) $$('img[data-src]', l).forEach(img => { showPhoto(img, img.dataset.src); delete img.dataset.src; });
+    });
+    book.classList.toggle('shut', spread && leaf === 0);
+    book.classList.toggle('done', spread && leaf === leaves.length);
+    $('[data-album-count]').textContent = leaf === 0 ? photoCount(current.photos.length) : `${leaf} / ${lastLeaf()}`;
+    $('[data-album-prev]').disabled = leaf === 0;
+    $('[data-album-next]').disabled = leaf === lastLeaf();
+  }
+  function turn(step) {
+    const to = clamp(leaf + step, 0, lastLeaf());
+    if (to === leaf) return;
+    const moving = step > 0 ? leaf : leaf - 1;
+    leaf = to;
+    showLeaf(moving);
+  }
+  book.addEventListener('transitionend', e => {
+    const i = leaves.indexOf(e.target);
+    if (i >= 0) e.target.style.zIndex = i < leaf ? i + 1 : leaves.length - i;
+  });
+
+  // `date` opens an album of several days at that day
+  function openAlbum(i, opener, date) {
+    if (opener) albumOpener = opener;
+    closeZoom();
+    current = albums[i];
+    choose(i);
+    spread = !narrow.matches;
+    $('#albumTitle').textContent = current.title;
+    buildBook();
+    leaf = date && dayPages[date] ? leafOfPage(dayPages[date]) : 0;
+    showLeaf();
+    if (!album.hidden) return;
+    album.hidden = false;
+    document.documentElement.classList.add('album-open');
+    $('main').inert = true;
+    if (window.__lenis) window.__lenis.stop();
+    $('[data-album-next]').focus({ preventScroll: true });
+  }
+  function closeAlbum() {
+    if (album.hidden) return;
+    closeZoom();
+    album.hidden = true;
+    book.replaceChildren();
+    leaves = [];
+    document.documentElement.classList.remove('album-open');
+    $('main').inert = false;
+    if (window.__lenis) window.__lenis.start();
+    if (albumOpener) albumOpener.focus({ preventScroll: true });
+  }
+  // turning the phone (or resizing) can change one page at a time into two
+  narrow.addEventListener('change', () => {
+    if (album.hidden) return;
+    const page = spread ? leaf * 2 : leaf;
+    spread = !narrow.matches;
+    buildBook();
+    leaf = leafOfPage(page);
+    showLeaf();
+  });
+
+  /* ---- a closer look at one photo ---- */
+  function openZoom(p, from) {
+    zoomOpener = from;
+    const img = $('img', zoom), full = new Image();
+    img.src = smallOf(p.src);          // there at once, then the full one takes over
+    zoom.dataset.src = p.src;
+    full.onload = () => { if (!zoom.hidden && zoom.dataset.src === p.src) img.src = p.src; };
+    full.src = p.src;
+    img.alt = p.caption || '';
+    $('[data-zoom-cap]').textContent = p.caption || '';
+    $('[data-zoom-note]').textContent = p.note || '';
+    zoom.hidden = false;
+    zoom.focus({ preventScroll: true });
+  }
+  function closeZoom() {
+    if (zoom.hidden) return;
+    zoom.hidden = true;
+    if (zoomOpener) zoomOpener.focus({ preventScroll: true });
+  }
+  zoom.addEventListener('click', closeZoom);
+
+  /* ---- turning pages: drag a page, tap its side, the buttons, or the arrow keys ---- */
+  let grab = null, dragged = false;
+  bookWindow.addEventListener('pointerdown', e => {
+    if (e.button > 0 || grab) return;
+    grab = { x: e.clientX, id: e.pointerId, i: -1, dir: 0, k: 0, t: performance.now() };
+    dragged = false;
+  });
+  bookWindow.addEventListener('pointermove', e => {
+    if (!grab || e.pointerId !== grab.id) return;
+    const dx = e.clientX - grab.x;
+    if (!dragged) {
+      if (Math.abs(dx) < 8) return;
+      dragged = true;
+      bookWindow.setPointerCapture(e.pointerId);
+      grab.dir = dx < 0 ? 1 : -1;
+      grab.i = grab.dir > 0 ? (leaf < lastLeaf() ? leaf : -1) : leaf - 1;
+      if (grab.i >= 0) { leaves[grab.i].style.zIndex = leaves.length + 2; leaves[grab.i].style.transition = 'none'; }
+    }
+    if (grab.i < 0) return;
+    const pageW = book.offsetWidth / (spread ? 2 : 1);
+    grab.k = clamp(-dx * grab.dir / (pageW * (spread ? 1.6 : 1)), 0, 1);
+    leaves[grab.i].style.setProperty('--angle', `${-180 * (grab.dir > 0 ? grab.k : 1 - grab.k)}deg`);
+  });
+  function letGo(e) {
+    if (!grab || e.pointerId !== grab.id) return;
+    const g = grab;
+    grab = null;
+    if (!dragged || !leaves[g.i]) return;
+    const flick = g.k > .06 && performance.now() - g.t < 260;
+    if (e.type === 'pointerup' && (g.k > .28 || flick)) turn(g.dir);
+    else showLeaf(g.i);
+  }
+  bookWindow.addEventListener('pointerup', letGo);
+  bookWindow.addEventListener('pointercancel', letGo);
+  bookWindow.addEventListener('click', e => {
+    if (dragged) { dragged = false; return; }
+    const photo = e.target.closest('.mount');
+    if (photo) { openZoom(current.photos[+photo.dataset.photo], photo); return; }
+    if (e.target.closest('button')) return;
+    const r = bookWindow.getBoundingClientRect();
+    turn(leaf === 0 || e.clientX > r.left + r.width * (spread ? .5 : .3) ? 1 : -1);
+  });
+  $('[data-album-prev]').addEventListener('click', () => turn(-1));
+  $('[data-album-next]').addEventListener('click', () => turn(1));
+  $('[data-album-close]').addEventListener('click', closeAlbum);
+  document.addEventListener('keydown', e => {
+    if (album.hidden) return;
+    if (e.key === 'Escape') { if (zoom.hidden) closeAlbum(); else closeZoom(); return; }
+    if (!zoom.hidden) { if (e.key === 'Tab') e.preventDefault(); return; }
+    if (e.key === 'ArrowRight') turn(1);
+    if (e.key === 'ArrowLeft') turn(-1);
+  });
 
   /* =========================================================
      LISTS (ticks are remembered on this device; syncing them comes with phase 2)

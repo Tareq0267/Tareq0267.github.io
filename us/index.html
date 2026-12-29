@@ -72,10 +72,11 @@
       <li><a href="#story"><span class="p6">02</span><span class="h2">Our story</span></a></li>
       <li><a href="#dates"><span class="p6">03</span><span class="h2">Date memos</span></a></li>
       <li><a href="#reel"><span class="p6">04</span><span class="h2">The reel</span></a></li>
-      <li><a href="#letters"><span class="p6">05</span><span class="h2">Letters</span></a></li>
-      <li><a href="#lists"><span class="p6">06</span><span class="h2">Lists</span></a></li>
-      <li><a href="#home"><span class="p6">07</span><span class="h2">Our home</span></a></li>
-      <li><a href="#song"><span class="p6">08</span><span class="h2">Our songs</span></a></li>
+      <li><a href="#albums"><span class="p6">05</span><span class="h2">The albums</span></a></li>
+      <li><a href="#letters"><span class="p6">06</span><span class="h2">Letters</span></a></li>
+      <li><a href="#lists"><span class="p6">07</span><span class="h2">Lists</span></a></li>
+      <li><a href="#home"><span class="p6">08</span><span class="h2">Our home</span></a></li>
+      <li><a href="#song"><span class="p6">09</span><span class="h2">Our songs</span></a></li>
     </ul>
     <div class="menu-foot">
       <span class="p6">Adam &amp; Alvy</span>
@@ -189,11 +190,39 @@
           <div class="reel-track" data-reel-track></div>
         </div>
         <div class="reel-foot wrap">
-          <p class="p6 muted">Scroll, or turn the crank · tap a photo to flip it</p>
+          <p class="p6 muted">Scroll, or turn the crank · tap a photo to flip it, an album to open it</p>
           <div class="crank" id="crank" role="slider" tabindex="0" aria-label="Turn to move through the photos" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <span class="crank-handle" aria-hidden="true"></span>
           </div>
           <p class="p6 muted right"><span data-reel-progress>0</span>%</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- The album shelf: one album per date, all of its photos inside -->
+    <section class="section wrap albums" id="albums">
+      <div class="section-head center">
+        <h2 class="p6 label">the albums</h2>
+        <h3 class="h3" data-split>Every date, kept</h3>
+      </div>
+      <p class="hand center shelf-hint">peek at one, then open it</p>
+      <div class="shelf-row">
+        <div class="shelf-wrap">
+          <button class="shelf" type="button" data-shelf data-cursor="Open"><span class="hl" data-shelf-art></span></button>
+        </div>
+        <div class="shelf-card">
+          <div class="peek"><button class="strips" type="button" data-shelf-strips data-cursor="Open"></button></div>
+          <div class="shelf-words" aria-live="polite">
+            <p class="p6 muted"><span data-shelf-num></span></p>
+            <h4 class="h3" data-shelf-title></h4>
+            <p class="p6 muted" data-shelf-when></p>
+            <p class="hand shelf-note" data-shelf-note></p>
+          </div>
+          <div class="shelf-actions">
+            <button class="btn p6" type="button" data-shelf-open><span class="roll"><span>Open the album</span><span>Open the album</span></span></button>
+            <button class="shelf-step p6" type="button" data-shelf-prev aria-label="Previous album">←</button>
+            <button class="shelf-step p6" type="button" data-shelf-next aria-label="Next album">→</button>
+          </div>
         </div>
       </div>
     </section>
@@ -292,6 +321,24 @@
     </article>
   </div>
 
+  <!-- An open album: drag a page to turn it, tap a photo to look closer -->
+  <div class="album" id="album" role="dialog" aria-modal="true" aria-labelledby="albumTitle" hidden>
+    <div class="album-top">
+      <h2 class="p6" id="albumTitle"></h2>
+      <p class="p6 center" data-album-count aria-live="polite"></p>
+      <button class="p6 album-close" type="button" data-album-close>Close ✕</button>
+    </div>
+    <div class="book-window" data-book-window><div class="book" data-book></div></div>
+    <div class="album-foot">
+      <button class="p6" type="button" data-album-prev aria-label="Previous page">← Back</button>
+      <p class="hand">drag a page to turn it</p>
+      <button class="p6" type="button" data-album-next aria-label="Next page">Turn →</button>
+    </div>
+    <button class="zoom" type="button" data-zoom aria-label="Close the photo" hidden>
+      <img alt=""><span class="zoom-words hand"><b data-zoom-cap></b><span data-zoom-note></span></span>
+    </button>
+  </div>
+
   <canvas class="cursor-trail" data-dither="trail" data-cell="5" aria-hidden="true"></canvas>
 
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/gsap.min.js"></script>
@@ -301,6 +348,8 @@
   <script src="../js/doodles.js"></script>
   <script src="../js/dither.js"></script>
   <script src="../js/style-editorial.js"></script>
+  <script src="hairline.js"></script>
+  <script src="small/sizes.js"></script>
   <script src="data.js"></script>
   <script src="us.js"></script>
 </body>
