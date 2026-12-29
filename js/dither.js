@@ -10,7 +10,9 @@
    Ink colour = the canvas element's CSS `color`.
    Optional attributes: data-cell="6" (cell size in CSS px), data-lens
    (magnify under the cursor), data-avoid="selector" (never draw behind
-   those elements; text is avoided line by line).
+   those elements; text is avoided line by line), data-fps="30" (redraw a slow
+   scene less often; it still runs at full rate under the lens or a click wave),
+   data-touch-dpr="1" (fewer pixels on touch screens).
 ========================================================= */
 (function () {
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1032,6 +1034,9 @@
       this.scene = canvas.dataset.dither;
       this.lens = finePointer && 'lens' in canvas.dataset;
       this.avoid = canvas.dataset.avoid ? [...document.querySelectorAll(canvas.dataset.avoid)] : [];
+      this.fps = parseFloat(canvas.dataset.fps || '0');
+      this.touchDpr = parseFloat(canvas.dataset.touchDpr || '1.5');
+      this.busy = false;     // a scene sets this while something in it needs every frame
       this.lensR = 0;
       this.idle = false;
       this.visible = false;
@@ -1048,7 +1053,7 @@
       const r = this.canvas.getBoundingClientRect();
       if (!r.width || !r.height) return;
       // phones get fewer pixels: the bars are coarse anyway and it saves a lot of memory
-      this.dpr = Math.min(window.devicePixelRatio || 1, coarse ? 1.5 : 2);
+      this.dpr = Math.min(window.devicePixelRatio || 1, coarse ? this.touchDpr : 2);
       const w = Math.round(r.width * this.dpr), h = Math.round(r.height * this.dpr);
       if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
       this.cols = Math.max(1, Math.ceil(r.width / this.cell));
@@ -1088,6 +1093,13 @@
 
     hovered(r) {
       return pointer.inside && pointer.cx >= r.left && pointer.cx <= r.right && pointer.cy >= r.top && pointer.cy <= r.bottom;
+    }
+
+    // a scene with data-fps skips frames, unless something is following the hand
+    resting(now) {
+      if (!this.fps || now - this.lastNow >= 1 / this.fps - .004 || this.lastNow == null) return false;
+      if (this.busy || this.lensR || waves.some(w => now - w.t0 < WAVE_LIFE)) return false;
+      return !(this.lens && this.hovered(this.canvas.getBoundingClientRect()));
     }
 
     render(t, now) {
@@ -1165,7 +1177,8 @@
   }
 
   // suppressLens: set by the cursor while it's over a link or button
-  const api = { init, scenes, lensHover: false, suppressLens: false, flipMix: 0, refresh, moonPoint };
+  // paused: set by a page while something opaque covers the scenes (the trail carries on)
+  const api = { init, scenes, lensHover: false, suppressLens: false, paused: false, flipMix: 0, refresh, moonPoint };
 
   // Where the hero's moon is on screen right now (null while it is popped or hidden)
   function moonPoint() {
@@ -1207,7 +1220,7 @@
       const t = (ms - start) / 1000;
       let lensHover = false;
       for (const i of instances) {
-        if (!i.visible) continue;
+        if (!i.visible || (api.paused && i.scene !== 'trail') || i.resting(now)) continue;
         i.render(t, now);
         if (i.hover) lensHover = true;
       }
