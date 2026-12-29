@@ -755,6 +755,30 @@ html.moon-dragging .cursor-ring{ transform: scale(.7); }
   background: var(--ink); color: var(--sand);
 }
 .album[hidden], .zoom[hidden]{ display: none; }
+
+/* an album on its way from the shelf: the dark grows out of it, the real book waits underneath */
+.album.flying{ background: none; }
+.album.flying .book{ visibility: hidden; }
+.album-top, .album-foot{ transition: opacity .5s; }
+.album.flying .album-top, .album.flying .album-foot{ opacity: 0; }
+.veil{ position: absolute; inset: 0; background: var(--ink); }
+/* closing: the book shuts briskly before it goes back */
+.album.shutting .book{ pointer-events: none; transition: translate .5s cubic-bezier(.4, .1, .2, 1); }
+.album.shutting .leaf{ transition: transform .5s cubic-bezier(.45, .1, .4, 1); }
+.fly{ position: absolute; z-index: 2; transform-style: preserve-3d; will-change: transform; }
+.fly-spine{
+  position: absolute; left: 0; top: 0; height: 100%; transform-origin: 0 50%;
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 9% 0 7%;
+  background: linear-gradient(90deg, rgba(0,0,0,.3), rgba(255,255,255,.14) 24%, rgba(255,255,255,0) 58%, rgba(0,0,0,.28)), var(--cover);
+  color: var(--foil); border-radius: 3px;
+}
+.fly-spine::before, .fly-spine::after{ content: ""; position: absolute; left: 0; right: 0; height: 1.6%; border-block: 1px solid currentColor; }
+.fly-spine::before{ top: 5%; } .fly-spine::after{ bottom: 22%; }
+.fly-name{ writing-mode: vertical-rl; margin-top: 12%; font: 700 20px/1 var(--font-hand); white-space: nowrap; }
+.fly-num{ font: 400 20px/1 "Instrument Serif", serif; }
+/* while they scatter, the shelf's pieces may leave their frame, but not the page */
+.albums{ overflow-x: clip; }
+.shelf svg{ overflow: visible; }
 html.album-open{ overflow: hidden; }
 html.album-open .header{ visibility: hidden; }
 .album-top, .album-foot{ display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding: 6px var(--gutter); }
@@ -799,7 +823,7 @@ html.album-open .header{ visibility: hidden; }
 .face-back .page{ background: linear-gradient(to left, rgba(59,30,38,.2), rgba(59,30,38,0) 9%), var(--paper); border-radius: 6px 2px 2px 6px; }
 
 /* cream covers with a hairline pressed into the edge, bound in a spine of the date's colours */
-.leaf .page-cover, .leaf .page-back{ --spine-w: 13cqw; background: #f1e3da; }
+.leaf .page-cover, .leaf .page-back, .fly .page-cover{ --spine-w: 13cqw; background: #f1e3da; }
 .cover-spine, .page-back::before{ content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 13cqw; background: linear-gradient(to right, rgba(0,0,0,.25), rgba(0,0,0,0) 45%), var(--cover); color: var(--on-cover); }
 .cover-spine{ display: grid; justify-items: center; align-content: start; padding-top: 9cqw; font-size: 9cqw; line-height: 1; }
 .page-back::before{ left: auto; right: 0; background: linear-gradient(to left, rgba(0,0,0,.25), rgba(0,0,0,0) 45%), var(--cover); }

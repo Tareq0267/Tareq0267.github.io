@@ -1226,6 +1226,8 @@
     $('[data-album-next]').disabled = leaf === lastLeaf();
   }
   function turn(step) {
+    if (flight || closing) return;
+    riffles++;
     const to = clamp(leaf + step, 0, lastLeaf());
     if (to === leaf) return;
     const moving = step > 0 ? leaf : leaf - 1;
@@ -1237,38 +1239,255 @@
     if (i >= 0) e.target.style.zIndex = i < leaf ? i + 1 : leaves.length - i;
   });
 
+  /* ---- taking an album off the shelf ----
+     The book slides out spine first, turns its cover to the reader on the way to the
+     middle and opens by itself, while the shelf scatters and the dark spreads out from
+     it. Closing it plays the same way back: the book shuts, turns and slides into its
+     gap while the shelf gathers around it. A tap skips to the end. With reduced motion
+     the album simply opens and closes. */
+  let flight = null, closing = null, scattered = [], riffles = 0;
+  const canMove = () => !reduceMotion && typeof album.animate === 'function';
+  const OUT = 'cubic-bezier(.55, 0, .85, .3)', GLIDE = 'cubic-bezier(.3, .7, .1, 1)';
+
+  // everything around the chosen album leaves, the nearest first
+  function scatterShelf(chosenAlbum) {
+    const away = (node, x, y, turnBy, delay) => {
+      if (!node) return;
+      node.style.transformBox = 'fill-box';
+      node.style.transformOrigin = '50% 100%';
+      scattered.push(node.animate(
+        [{ transform: 'none', opacity: 1 }, { opacity: 1, offset: .55 }, { transform: `translate(${x}px, ${y}px) rotate(${turnBy}deg)`, opacity: 0 }],
+        { duration: 620, delay, easing: OUT, fill: 'both' }));
+    };
+    $$('[data-album]', shelfStage).forEach(g => {
+      const d = +g.dataset.album - chosenAlbum;
+      if (d) away(g, Math.sign(d) * (150 + Math.abs(d) * 16), 14, Math.sign(d) * 9, 130 + Math.min(Math.abs(d), 7) * 32);
+    });
+    const [low, high] = $$('.plank', shelfStage);
+    away(high, -190, -26, -3, 330);
+    away(low, 190, 40, 3, 380);
+    // the flowers and the little picture, which stand straight on the planks
+    $$('[data-album]', shelfStage).map(g => g.parentElement).filter((g, k, all) => all.indexOf(g) === k)
+      .forEach(row => [...row.children].filter(n => !n.dataset.album).forEach(n => {
+        n.style.transformBox = 'view-box';
+        scattered.push(n.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate(120px, -30px)', opacity: 0 }], { duration: 560, delay: 220, easing: OUT, fill: 'both' }));
+      }));
+    away($('#albums .section-head'), 0, -90, 0, 120);
+    away($('.shelf-hint'), 0, -60, 0, 60);
+    [['.peek', 90], ['.shelf-words', 170], ['.shelf-actions', 240]].forEach(([s, delay]) => away($('#albums ' + s), 130, 0, 0, delay));
+  }
+  function gather() {
+    const back = scattered;
+    scattered = [];
+    back.forEach(x => {
+      if (!(x.currentTime > 0)) { x.cancel(); return; }
+      x.onfinish = () => x.cancel();
+      x.reverse();
+    });
+  }
+
+  // The closed book as a solid: its cover, and its spine folded back along the left edge
+  function solidBook(a, w, h, depth) {
+    const box = el('div', 'fly'), spine = el('div', 'fly-spine');
+    box.style.cssText = `width:${w}px;height:${h}px`;
+    box.style.setProperty('--cover', cssPaint(a.colors, '180deg'));
+    box.style.setProperty('--on-cover', isDark(average(a.colors)) ? 'var(--paper)' : 'var(--ink)');
+    box.style.setProperty('--foil', isDark(average(a.colors)) ? '#f3dcae' : '#4a2530');
+    spine.style.cssText = `width:${depth}px;transform:translateZ(${-depth}px) rotateY(-90deg)`;
+    const name = el('span', 'fly-name', a.title);
+    name.style.fontSize = Math.min(depth * .56, h * .6 / (a.title.length * .43)) + 'px';
+    const num = el('span', 'fly-num', a.i + 1);
+    num.style.fontSize = depth * .42 + 'px';
+    spine.append(name, num);
+    const cover = coverPage(a);
+    $$('img[data-src]', cover).forEach(img => showPhoto(img, img.dataset.src));
+    box.append(cover, spine);
+    box.setAttribute('aria-hidden', 'true');
+    return box;
+  }
+
+  // The book in the air and its way from the shelf to the middle of the screen
+  function takeOff(a, opener) {
+    const me = {};
+    // where it lands: the closed book, measured in its final place
+    const page = leaves[0].getBoundingClientRect(), w = page.width, h = page.height;
+    const endX = page.left + w / 2, endY = page.top + h / 2;
+    // where it starts: its spine on the shelf, or wherever the album was opened from
+    const spine = opener && opener.closest('#albums') && $(`[data-album="${a.i}"] .spine`, shelfStage);
+    let from = (spine || opener || book).getBoundingClientRect();
+    if (!spine) {
+      const tall = Math.min(from.height || h * .4, h * .4);
+      from = { left: from.left + from.width / 2 - tall * .13, top: from.top + from.height / 2 - tall / 2, width: tall * .26, height: tall };
+    }
+    const cx = from.left + from.width / 2, cy = from.top + from.height / 2;
+    const depth = h * clamp(from.width / from.height, .1, .4);
+    // seen spine-on, the book's near edge stands half a cover closer to the eye: allow for it
+    const eye = 1800, k = from.height / h, s = k / (1 + k * w / (2 * eye)), near = 1 / (1 - s * w / (2 * eye));
+    const x0 = (cx - endX) / near + s * depth / 2, y0 = (cy - endY) / near;
+    const pose = (x, y, size, tip, turned) => `perspective(${eye}px) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale3d(${size.toFixed(4)}, ${size.toFixed(4)}, ${size.toFixed(4)}) rotateZ(${tip}deg) rotateY(${turned}deg)`;
+    me.path = [
+      { transform: pose(x0, y0, s, 0, 90), easing: 'cubic-bezier(.3, 0, .3, 1)' },
+      // out of the row, towards the reader
+      { transform: pose(x0 * .97, y0 - 18, s * 1.16, 3, 84), offset: .26, easing: 'cubic-bezier(.5, 0, .2, 1)' },
+      // past the middle, a touch larger than life, then it settles
+      { transform: pose(-w * .02, -h * .015, 1.05, -1.5, -7), offset: .84, easing: 'ease-in-out' },
+      { transform: pose(0, 0, 1, 0, 0) },
+    ];
+    me.spread = [{ clipPath: `circle(0px at ${cx}px ${cy}px)` }, { clipPath: `circle(${Math.hypot(innerWidth, innerHeight)}px at ${endX}px ${endY}px)` }];
+    me.veil = el('div', 'veil');
+    me.box = solidBook(a, w, h, depth);
+    me.box.style.left = page.left + 'px';
+    me.box.style.top = page.top + 'px';
+    album.prepend(me.veil, me.box);
+    album.classList.add('flying');
+    // its own place on the shelf stays empty meanwhile
+    me.own = spine && spine.closest('[data-album]');
+    if (me.own) me.own.style.opacity = 0;
+    return me;
+  }
+  function flyIn(target, opener) {
+    const me = flight = takeOff(current, opener);
+    me.target = target;
+    me.dark = me.veil.animate(me.spread, { duration: 900, delay: 460, easing: 'cubic-bezier(.6, 0, .3, 1)', fill: 'both' });
+    me.fly = me.box.animate(me.path, { duration: 1500, fill: 'both' });
+    if (me.own) scatterShelf(current.i);
+    me.fly.finished.then(() => {
+      if (flight !== me || closing) return;
+      land();
+      riffle(me.target);
+    }).catch(() => {});       // cancelled: closed on the way
+  }
+  function flyBack(done) {
+    // reading on to another album: that one goes back, and the first is on the shelf again
+    const own = $(`[data-album="${current.i}"]`, shelfStage);
+    scattered.filter(x => x.effect && x.effect.target === own).forEach(x => x.cancel());
+    $$('[data-album]', shelfStage).forEach(g => {
+      if (g === own || g.style.opacity !== '0') return;
+      g.style.opacity = '';
+      g.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, delay: 300, fill: 'backwards' });
+    });
+    const me = flight = takeOff(current, albumOpener);
+    me.dark = me.veil.animate(me.spread, { duration: 800, direction: 'reverse', easing: 'cubic-bezier(.6, 0, .3, 1)', fill: 'both' });
+    me.fly = me.box.animate(me.path, { duration: 1400, direction: 'reverse', fill: 'both' });
+    gather();
+    me.fly.finished.then(() => { if (closing === done) done(); }).catch(() => {});
+  }
+  function land() {
+    if (!flight) return;
+    const f = flight;
+    flight = null;
+    f.fly.cancel();
+    f.dark.cancel();
+    f.box.remove();
+    f.veil.remove();
+    album.classList.remove('flying');
+  }
+  // a tap while it flies: straight to the end
+  album.addEventListener('pointerdown', e => {
+    if (!flight || closing || e.target.closest('[data-album-close]')) return;
+    e.stopPropagation();
+    dragged = true;                       // so the same tap doesn't also turn a page
+    flight.dark.finish();
+    flight.fly.finish();
+  }, true);
+
+  album.addEventListener('click', e => {
+    if (!closing) return;
+    e.stopPropagation();
+    closing();
+  }, true);
+
+  // Opens the cover, and flicks on through the pages when it is meant to open further in
+  function riffle(target) {
+    const n = leaves.length, mine = ++riffles, step = target > 1 ? Math.min(110, 700 / target) : 0;
+    leaf = target;
+    showLeaf();
+    leaves.slice(0, target).forEach((l, i) => {
+      l.style.transitionDelay = i * step + 'ms';
+      l.style.zIndex = 3 * n - i;         // on the way up the first page is on top, on the way down the last
+      setTimeout(() => { if (mine === riffles) l.style.zIndex = 2 * n + i; }, i * step + 330);
+    });
+  }
+
   // `date` opens an album of several days at that day
   function openAlbum(i, opener, date) {
     if (opener) albumOpener = opener;
+    if (closing) closing();
+    land();
+    riffles++;
     closeZoom();
     current = albums[i];
     choose(i);
     spread = !narrow.matches;
     $('#albumTitle').textContent = current.title;
     buildBook();
-    leaf = date && dayPages[date] ? leafOfPage(dayPages[date]) : 0;
+    const target = date && dayPages[date] ? leafOfPage(dayPages[date]) : 0;
+    const fresh = album.hidden, fly = fresh && canMove();
+    leaf = fly ? 0 : target;
     showLeaf();
-    if (!album.hidden) return;
+    if (!fresh) return;
+    scattered.forEach(x => x.cancel());
+    scattered = [];
     album.hidden = false;
     document.documentElement.classList.add('album-open');
     $('main').inert = true;
     if (window.__lenis) window.__lenis.stop();
+    if (fly) flyIn(target || 1, opener);
     $('[data-album-next]').focus({ preventScroll: true });
   }
   function closeAlbum() {
     if (album.hidden) return;
+    if (closing) { closing(); return; }        // asked twice: straight to the end
     closeZoom();
-    album.hidden = true;
-    book.replaceChildren();
-    leaves = [];
-    document.documentElement.classList.remove('album-open');
-    $('main').inert = false;
-    if (window.__lenis) window.__lenis.start();
-    if (albumOpener) albumOpener.focus({ preventScroll: true });
+    riffles++;
+    let wait = 0;
+    const done = () => {
+      clearTimeout(wait);
+      closing = null;
+      land();
+      scattered.forEach(x => x.cancel());
+      scattered = [];
+      $$('[data-album]', shelfStage).forEach(g => { g.style.opacity = ''; });
+      album.hidden = true;
+      album.classList.remove('shutting');
+      book.replaceChildren();
+      leaves = [];
+      document.documentElement.classList.remove('album-open');
+      $('main').inert = false;
+      if (window.__lenis) window.__lenis.start();
+      if (albumOpener) albumOpener.focus({ preventScroll: true });
+    };
+    if (!canMove()) { done(); return; }
+    closing = done;
+    if (flight) {
+      // still on its way out: it turns round where it is
+      const f = flight;
+      if (!(f.fly.currentTime > 0)) { done(); return; }
+      if (f.dark.currentTime > 0) f.dark.reverse();
+      f.fly.reverse();
+      gather();
+      f.fly.finished.then(() => { if (closing === done) done(); }).catch(() => {});
+      return;
+    }
+    const was = leaf, n = leaves.length;
+    grab = null;
+    album.classList.add('shutting');
+    leaf = 0;
+    showLeaf();
+    if (!was) { flyBack(done); return; }
+    // the pages already read fall shut together, the last on top until they stand upright
+    const falling = leaves.slice(0, was);
+    falling.forEach((l, i) => { l.style.zIndex = 2 * n + i; });
+    wait = setTimeout(() => {
+      falling.forEach((l, i) => { l.style.zIndex = 3 * n - i; });
+      wait = setTimeout(() => flyBack(done), 340);
+    }, 230);
   }
   // turning the phone (or resizing) can change one page at a time into two
   narrow.addEventListener('change', () => {
-    if (album.hidden) return;
+    if (album.hidden || closing) return;
+    land();
+    riffles++;
     const page = spread ? leaf * 2 : leaf;
     spread = !narrow.matches;
     buildBook();
@@ -1344,6 +1563,7 @@
   $('[data-album-close]').addEventListener('click', closeAlbum);
   document.addEventListener('keydown', e => {
     if (album.hidden) return;
+    if (closing) { if (e.key === 'Escape') closing(); return; }
     if (e.key === 'Escape') { if (zoom.hidden) closeAlbum(); else closeZoom(); return; }
     if (!zoom.hidden) { if (e.key === 'Tab') e.preventDefault(); return; }
     if (e.key === 'ArrowRight') turn(1);
