@@ -1,18 +1,17 @@
-/* Secret: type "safa" or "alvy" anywhere on the page and it opens us/ (Adam & Alvy).
+/* Secret: type "safa" or "alvy" anywhere on the page and it opens a private page.
    Phones have no keyboard on the page, so typing the name on its own into the
    Rumi to Jawi box does it too. */
 (function () {
   const NAMES = ['safa', 'alvy'];
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let typed = '', going = false;
-  // opened straight from disk there is no server to turn us/ into us/index.html
-  const TARGET = location.protocol === 'file:' ? 'us/index.html' : 'us/';
+  const TARGET = 'https://adamalvy.vercel.app/us/';
 
   function go() {
     if (going) return;
     going = true;
     if (reduceMotion) { location.href = TARGET; return; }
-    // a wine-coloured curtain with a beating heart, then off to us/
+    // a wine-coloured curtain with a beating heart, then off we go
     const veil = document.createElement('div');
     veil.setAttribute('aria-hidden', 'true');
     veil.style.cssText = 'position:fixed;inset:0;z-index:9999;display:grid;place-items:center;' +
